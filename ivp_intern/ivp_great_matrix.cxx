@@ -35,6 +35,51 @@ const char *g_pszIVPFloatMode = "strict floating point";
 #endif
 
 
+// Where the friction solver's time goes, for phys_solver_report (while
+// g_bIVPTimeSolver is set): nanoseconds in whole solver runs, in full setups
+// (a from-scratch decomposition) and in decompositions of any kind, plus why
+// the runs restarted.
+#include <chrono>
+bool g_bIVPTimeSolver;
+long long g_nIVPSolverNs, g_nIVPFullSetupNs, g_nIVPDecomposeNs;
+int g_nIVPDecomposes;
+// get_fdirection, mult_active_x_for_accel, update_step_vars, increment_sub_solver,
+// decrement_sub_solver, numerical_stability_ok
+enum { IVP_PHASES = 6 };
+long long g_nIVPPhaseNs[IVP_PHASES];
+int g_nIVPPhaseCalls[IVP_PHASES];
+int g_nIVPRestartNumeric, g_nIVPRestartDirection, g_nIVPRestartStepLen, g_nIVPRestartZeroSteps;
+
+// By the size of the contact group (under 16, 16-47, 48 and more contacts):
+// solver runs, their time and steps, and how good the starting guess of pushing
+// contacts was: contacts guessed, still pushing after the start, pushing at the
+// end, and of those how many were guessed.  Plus the Gauss solve each friction
+// system tries first (ivp_friction_gaps.cxx): tries, solutions accepted, time.
+enum { IVP_SIZE_CLASSES = 3 };
+int g_nIVPSizeRuns[IVP_SIZE_CLASSES], g_nIVPSizeSteps[IVP_SIZE_CLASSES];
+long long g_nIVPSizeNs[IVP_SIZE_CLASSES];
+long long g_nIVPSizeGuessed[IVP_SIZE_CLASSES], g_nIVPSizeGuessKept[IVP_SIZE_CLASSES];
+long long g_nIVPSizeFinal[IVP_SIZE_CLASSES], g_nIVPSizeFinalGuessed[IVP_SIZE_CLASSES];
+int g_nIVPGaussTries, g_nIVPGaussAccepted;
+long long g_nIVPGaussNs;
+
+long long IVP_NowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+class IVP_SolverTimer {
+    long long &accumulator;
+    long long start;
+    bool active;
+public:
+    IVP_SolverTimer(long long &acc,bool outermost=true) : accumulator(acc), active(g_bIVPTimeSolver && outermost) {
+	if(active) start=IVP_NowNs();
+    }
+    ~IVP_SolverTimer() {
+	if(active) accumulator+=IVP_NowNs()-start;
+    }
+};
+
 inline void IVP_VecFPU::fpu_add_multiple_row(IVP_DOUBLE *target_adress,IVP_DOUBLE *source_adress,IVP_DOUBLE factor,int size,IVP_BOOL adress_aligned) {
     if(adress_aligned==IVP_FALSE) {
 	//we have to calculate the block size and shift adresses to lower aligned adresses
@@ -822,6 +867,7 @@ void IVP_Great_Matrix_Many_Zero::mult()
 
 //can not be vector optimized because of indexed access
 void IVP_Linear_Constraint_Solver::mult_active_x_for_accel() {
+    IVP_SolverTimer phase_timer(g_nIVPPhaseNs[1]); g_nIVPPhaseCalls[1]++;
     int i,j;
     for(i=r_actives;i<n_variables;i++) {
 	IVP_DOUBLE sum=0.0f;
@@ -847,6 +893,7 @@ void IVP_Linear_Constraint_Solver::mult_x_with_full_A_minus_b() {
 }
 
 IVP_BOOL IVP_Linear_Constraint_Solver::numerical_stability_ok() {
+    IVP_SolverTimer phase_timer(g_nIVPPhaseNs[5]); g_nIVPPhaseCalls[5]++;
     mult_x_with_full_A_minus_b();
     int k;
     IVP_DOUBLE val;
@@ -930,6 +977,7 @@ void IVP_Linear_Constraint_Solver::alloc_memory(IVP_U_Memory *my_mem) {
 }
 
 IVP_RETURN_TYPE IVP_Linear_Constraint_Solver::init_and_solve_lc(IVP_DOUBLE *A_in,IVP_DOUBLE *b_in,IVP_DOUBLE *result_vec_out,int var_num,int actives_at_begin,IVP_U_Memory *my_mem) {
+    IVP_SolverTimer solver_timer(g_nIVPSolverNs);
     n_variables=var_num;
     aligned_size=(n_variables+IVP_VECFPU_SIZE-1) & IVP_VECFPU_MASK;
 
@@ -993,8 +1041,27 @@ IVP_RETURN_TYPE IVP_Linear_Constraint_Solver::init_and_solve_lc(IVP_DOUBLE *A_in
 	start_debug_lcs();
     }
 
+    const long long size_start_ns = g_bIVPTimeSolver ? IVP_NowNs() : 0;
+    const int size_start_steps = g_nIVPSolverSteps;
     startup_setup( actives_at_begin );
+    const int actives_after_startup = r_actives;
     IVP_RETURN_TYPE ret_val = solve_lc();
+
+    if ( g_bIVPTimeSolver ) {
+	const int size_class = var_num < 16 ? 0 : ( var_num < 48 ? 1 : 2 );
+	int final_guessed = 0;
+	for ( int k = 0; k < r_actives; k++ ) {
+	    if ( actives_inactives_ignored[k] < actives_at_begin )
+		final_guessed++;
+	}
+	g_nIVPSizeRuns[size_class]++;
+	g_nIVPSizeNs[size_class] += IVP_NowNs() - size_start_ns;
+	g_nIVPSizeSteps[size_class] += g_nIVPSolverSteps - size_start_steps;
+	g_nIVPSizeGuessed[size_class] += actives_at_begin;
+	g_nIVPSizeGuessKept[size_class] += actives_after_startup;
+	g_nIVPSizeFinal[size_class] += r_actives;
+	g_nIVPSizeFinalGuessed[size_class] += final_guessed;
+    }
 
     g_nIVPSolverRuns++;
     g_nIVPSolverVariables += var_num;
@@ -1045,6 +1112,7 @@ IVP_RETURN_TYPE IVP_Linear_Constraint_Solver::init_and_solve_lc(IVP_DOUBLE *A_in
 
 
 void IVP_Linear_Constraint_Solver::decrement_sub_solver( int sub_pos ) {
+    IVP_SolverTimer phase_timer(g_nIVPPhaseNs[4]); g_nIVPPhaseCalls[4]++;
     if(sub_solver_status==0) {
 	IVP_ASSERT( lu_sub_solver.n_sub == r_actives + 1 );
 	if( lu_sub_solver.decrement_l_u( sub_pos ) != IVP_OK ) {
@@ -1059,6 +1127,7 @@ void IVP_Linear_Constraint_Solver::decrement_sub_solver( int sub_pos ) {
 }
 
 void IVP_Linear_Constraint_Solver::increment_sub_solver() {
+    IVP_SolverTimer phase_timer(g_nIVPPhaseNs[3]); g_nIVPPhaseCalls[3]++;
     int k;
     int new_var_orig = actives_inactives_ignored[ r_actives-1 ];
     if(sub_solver_status==0) {
@@ -1167,7 +1236,7 @@ IVP_RETURN_TYPE IVP_Linear_Constraint_Solver::solve_lc() {
         int limiting_var;
 	
 	if( next_numeric_stability_test == 0 ) {
-	    if( (numerical_stability_ok() == IVP_FALSE) ) {
+	    if( (numerical_stability_ok() == IVP_FALSE) ) { g_nIVPRestartNumeric++;
 perform_full_setup:
 		increase_step_count(&step_count);
     		if(step_count > IVP_UNILATERAL_SOLVER_MAX_STEP) {
@@ -1267,7 +1336,7 @@ perform_full_setup:
 	    
 	    //first r vars are clamped
 	    //compute x with Acc x = b
-	    if(get_fdirection() == IVP_FAULT) {
+	    if(get_fdirection() == IVP_FAULT) { g_nIVPRestartDirection++;
 		IVP_IF(debug_lcs) {
 		    printf("lcs_fdirection_total_fail\n");
 		}
@@ -1379,12 +1448,12 @@ perform_full_setup:
 	    }
 
 limiting_var_found:
-	    if(smallest_step > MAX_STEP_LEN) {
+	    if(smallest_step > MAX_STEP_LEN) { g_nIVPRestartStepLen++;
 		goto perform_full_setup;
 	    }
 	    if(smallest_step < SOLVER_EPS) {
 		nr_zero_steps++;
-		if(nr_zero_steps > (n_variables>>1) +2 ) { //heuristic
+		if(nr_zero_steps > (n_variables>>1) +2 ) { g_nIVPRestartZeroSteps++; //heuristic
 		    goto perform_full_setup; //does a little random permutation, we hope next time no endless loop
 		}
 	    } else {
@@ -1519,6 +1588,7 @@ void IVP_Linear_Constraint_Solver::exchange_activ_inactiv( int change_var ) {
 //optimization: do not go from 0 to n_variables
 //              make two loops: one for actives, one for others
 void IVP_Linear_Constraint_Solver::update_step_vars( IVP_DOUBLE step_size ) {
+    IVP_SolverTimer phase_timer(g_nIVPPhaseNs[2]); g_nIVPPhaseCalls[2]++;
     int i;
     IVP_IF(debug_lcs) {
 	printf("deltaa  ");
@@ -1549,6 +1619,7 @@ void IVP_Linear_Constraint_Solver::update_step_vars( IVP_DOUBLE step_size ) {
 }
     
 IVP_RETURN_TYPE IVP_Linear_Constraint_Solver::get_fdirection() {
+    IVP_SolverTimer phase_timer(g_nIVPPhaseNs[0]); g_nIVPPhaseCalls[0]++;
     // clear all
     int i,k;
     for(i=0;i<aligned_size;i++) {
@@ -1736,6 +1807,8 @@ void IVP_Linear_Constraint_Solver::debug_out_lcs() {
 
 //cannot be vector optimized because of indexed access
 IVP_RETURN_TYPE IVP_Linear_Constraint_Solver::setup_l_u_solver() {
+    IVP_SolverTimer decompose_timer(g_nIVPDecomposeNs);
+    g_nIVPDecomposes++;
     int i;
     IVP_IF(0) {
 	printf("setting_up_lu\n");
@@ -1870,6 +1943,9 @@ fast_setup_failed:
 }
 
 IVP_RETURN_TYPE IVP_Linear_Constraint_Solver::full_setup() {
+    static int s_nesting;
+    struct Nesting { Nesting() { s_nesting++; } ~Nesting() { s_nesting--; } } nesting;
+    IVP_SolverTimer full_setup_timer(g_nIVPFullSetupNs,s_nesting==1);
     g_nIVPSolverFullSetups++;
     IVP_IF(0) {
 	printf("doing_fulll_setup\n");

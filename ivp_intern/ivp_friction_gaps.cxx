@@ -18,6 +18,12 @@
 #	include <alloca.h>
 #endif
 
+// phys_solver_report counters, in ivp_great_matrix.cxx
+extern bool g_bIVPTimeSolver;
+extern int g_nIVPGaussTries, g_nIVPGaussAccepted;
+extern long long g_nIVPGaussNs;
+long long IVP_NowNs();
+
 inline IVP_DOUBLE ivp_frs_min(IVP_DOUBLE a,IVP_DOUBLE b){
     if(a<b) return a;
     return b;
@@ -162,18 +168,27 @@ void IVP_Friction_Solver::solve_linear_equation_and_push(IVP_Friction_System *my
     actives_matrix.fill_from_bigger_matrix(&dist_change_mat,active_is_at_pos, total_actives);
 
     IVP_Linear_Constraint_Solver constraint_unilateral;
-    
+
+    // for phys_solver_report (counters in ivp_great_matrix.cxx)
+    const long long gauss_start_ns = g_bIVPTimeSolver ? IVP_NowNs() : 0;
+    IVP_BOOL gauss_accepted = IVP_FALSE;
     if( actives_matrix.solve_great_matrix_many_zero() == IVP_OK )
     {
-	if(( test_gauss_solution_suggestion(actives_matrix.result_vector,active_is_at_pos,total_actives,mem_friction) == IVP_OK))
-	{
-            IVP_IF(1) {
-	        this->gauss_succed++;
-            }
-	    goto first_try;
-	}
-	// no result with cheap method, lets do some complex ...    
+	gauss_accepted = (IVP_BOOL)( test_gauss_solution_suggestion(actives_matrix.result_vector,active_is_at_pos,total_actives,mem_friction) == IVP_OK );
     }
+    if( g_bIVPTimeSolver ) {
+	g_nIVPGaussTries++;
+	g_nIVPGaussAccepted += gauss_accepted;
+	g_nIVPGaussNs += IVP_NowNs() - gauss_start_ns;
+    }
+    if( gauss_accepted )
+    {
+        IVP_IF(1) {
+	    this->gauss_succed++;
+        }
+	goto first_try;
+    }
+    // no result with cheap method, lets do some complex ...
 
     supposed_actives=my_fs->get_num_supposed_active_frdists();
     //if(dist_change_mat.solve_lp_with_own_complex(mem_friction)==IVP_OK) {
