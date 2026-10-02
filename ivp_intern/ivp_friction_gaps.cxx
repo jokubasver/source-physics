@@ -24,6 +24,13 @@ extern int g_nIVPGaussTries, g_nIVPGaussAccepted;
 extern long long g_nIVPGaussNs;
 long long IVP_NowNs();
 
+// Skipping Gauss solves that keep failing, in solve_linear_equation_and_push.
+// vphysics' phys_gauss_skip sets the switch.
+#define IVP_GAUSS_SKIP_MIN_ACTIVES 16
+#define IVP_GAUSS_SKIP_MAX 15
+bool g_bIVPSkipFailingGauss = true;
+int g_nIVPGaussSkipped;
+
 inline IVP_DOUBLE ivp_frs_min(IVP_DOUBLE a,IVP_DOUBLE b){
     if(a<b) return a;
     return b;
@@ -165,21 +172,48 @@ void IVP_Friction_Solver::solve_linear_equation_and_push(IVP_Friction_System *my
 
     memset((char*)dist_change_mat.result_vector,0,dist_change_mat.aligned_row_len*sizeof(IVP_DOUBLE));
 
-    actives_matrix.fill_from_bigger_matrix(&dist_change_mat,active_is_at_pos, total_actives);
-
     IVP_Linear_Constraint_Solver constraint_unilateral;
 
-    // for phys_solver_report (counters in ivp_great_matrix.cxx)
-    const long long gauss_start_ns = g_bIVPTimeSolver ? IVP_NowNs() : 0;
+    // The Gauss solve is a guess that the contacts pushing are exactly the
+    // ones expected. For a large contact group it nearly always fails and the
+    // linear constraint solver below does the work anyway, so after a failure
+    // the next tries of that friction system are skipped: 1, then 3, 7 and 15
+    // in a row while it keeps failing. A skipped try that would have failed
+    // changes nothing (the result vector is cleared either way); one that
+    // would have worked leaves the solution to the linear constraint solver.
+    const IVP_BOOL large_group = (IVP_BOOL)( total_actives >= IVP_GAUSS_SKIP_MIN_ACTIVES );
+    const IVP_BOOL try_gauss = (IVP_BOOL)( !g_bIVPSkipFailingGauss || !large_group || my_fs->gauss_skips_left <= 0 );
     IVP_BOOL gauss_accepted = IVP_FALSE;
-    if( actives_matrix.solve_great_matrix_many_zero() == IVP_OK )
+    if( try_gauss )
     {
-	gauss_accepted = (IVP_BOOL)( test_gauss_solution_suggestion(actives_matrix.result_vector,active_is_at_pos,total_actives,mem_friction) == IVP_OK );
+	// for phys_solver_report (counters in ivp_great_matrix.cxx)
+	const long long gauss_start_ns = g_bIVPTimeSolver ? IVP_NowNs() : 0;
+	actives_matrix.fill_from_bigger_matrix(&dist_change_mat,active_is_at_pos, total_actives);
+	if( actives_matrix.solve_great_matrix_many_zero() == IVP_OK )
+	{
+	    gauss_accepted = (IVP_BOOL)( test_gauss_solution_suggestion(actives_matrix.result_vector,active_is_at_pos,total_actives,mem_friction) == IVP_OK );
+	}
+	if( g_bIVPTimeSolver ) {
+	    g_nIVPGaussTries++;
+	    g_nIVPGaussAccepted += gauss_accepted;
+	    g_nIVPGaussNs += IVP_NowNs() - gauss_start_ns;
+	}
+	if( large_group ) {
+	    if( gauss_accepted ) {
+		my_fs->gauss_skips_next = 0;
+	    } else {
+		my_fs->gauss_skips_next = (short)( my_fs->gauss_skips_next * 2 + 1 );
+		if( my_fs->gauss_skips_next > IVP_GAUSS_SKIP_MAX )
+		    my_fs->gauss_skips_next = IVP_GAUSS_SKIP_MAX;
+	    }
+	    my_fs->gauss_skips_left = my_fs->gauss_skips_next;
+	}
     }
-    if( g_bIVPTimeSolver ) {
-	g_nIVPGaussTries++;
-	g_nIVPGaussAccepted += gauss_accepted;
-	g_nIVPGaussNs += IVP_NowNs() - gauss_start_ns;
+    else
+    {
+	my_fs->gauss_skips_left--;
+	if( g_bIVPTimeSolver )
+	    g_nIVPGaussSkipped++;
     }
     if( gauss_accepted )
     {

@@ -590,6 +590,8 @@ IVP_Friction_System::IVP_Friction_System(IVP_Environment *env)
     first_friction_dist=NULL;
     friction_obj_number=0;
     friction_dist_number=0;
+    gauss_skips_left=0;
+    gauss_skips_next=0;
 
     static_fs_handle.l_friction_system=this;
     energy_fs_handle.l_friction_system=this;

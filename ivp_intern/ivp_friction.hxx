@@ -375,6 +375,10 @@ public:
     // some flags/constants
     IVP_BOOL union_find_necessary:8; // flag set when mindist is removed and a split into two systems may be possible
     IVP_BOOL fr_sys_simulated:8;
+    // Gauss solves still to skip, and how many to skip after the next failure
+    // (IVP_Friction_Solver::solve_linear_equation_and_push)
+    short gauss_skips_left;
+    short gauss_skips_next;
 
     IVP_Friction_System(IVP_Environment *env);
     virtual ~IVP_Friction_System();
