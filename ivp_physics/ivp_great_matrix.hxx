@@ -91,7 +91,7 @@ public:
     void solve_vec_with_U();
     IVP_RETURN_TYPE normize_row(int nr);
     IVP_RETURN_TYPE l_u_decomposition_with_pivoting();
-    void pivot_search_l_u(int col_nr);
+    int pivot_search_l_u(int col_nr);
     void add_neg_row_to_row_l_u(int pivot_row,int dest_row,IVP_DOUBLE factor);
     void exchange_rows_l_u(int pivot_col,int exchange);
     void exchange_columns_l_u(int col0,int col1);
@@ -131,7 +131,7 @@ public:
     void transform_to_lower_null_triangle(); //with gauss algo.
     void add_multiple_line(int first,int second,IVP_DOUBLE factor);
     void exchange_rows(int a,int b);
-    void find_pivot_in_column(int j);
+    int find_pivot_in_column(int j);
     int test_result(IVP_DOUBLE *old_matrix,IVP_DOUBLE *old_desired);
     void matrix_out_before_gauss();
     void copy_matrix(IVP_DOUBLE *values,IVP_DOUBLE *desired);

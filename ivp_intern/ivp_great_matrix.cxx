@@ -450,7 +450,8 @@ void IVP_Great_Matrix_Many_Zero::copy_matrix(IVP_DOUBLE *values,IVP_DOUBLE *desi
     }
 }
 
-void IVP_Great_Matrix_Many_Zero::find_pivot_in_column(int col)
+// returns the row swapped into 'col', or -1 if none was
+int IVP_Great_Matrix_Many_Zero::find_pivot_in_column(int col)
 {
     IVP_DOUBLE best_val = IVP_Inline_Math::fabsd(matrix_values[col*aligned_row_len+col]);
     int pos=-1;
@@ -464,6 +465,7 @@ void IVP_Great_Matrix_Many_Zero::find_pivot_in_column(int col)
     if(pos>=0) {
         exchange_rows(col,pos);
     }
+    return pos;
 }
 
 //optimization: when called from transform_to_lower_null_triangle, begin by 'a' (first values are 0.0f)
@@ -485,46 +487,64 @@ void IVP_Great_Matrix_Many_Zero::exchange_rows(int a,int b)
 }
 
 // solve with Gauss-Algo. : upper triangle matrix with nulls in lower part
+// The rows of a contact group's matrix are mostly zero at both ends, so each
+// row addition only covers where the pivot row can be nonzero (row_first ..
+// row_last, widened as rows are added to each other).  Adding the zero parts
+// changes nothing, so the result is the same as adding whole rows.
 void IVP_Great_Matrix_Many_Zero::transform_to_lower_null_triangle()
 {
     //matrix_out_before_gauss();
     int i,j;
-    
+
+    int *row_first=(int*)alloca(2*columns*sizeof(int));
+    int *row_last=row_first+columns;
+    for(i=0;i<columns;i++) {
+	const IVP_DOUBLE *row=&matrix_values[i*aligned_row_len];
+	int first=0,last=columns-1;
+	while(first<columns && row[first]==0.0f) first++;
+	while(last>=first && row[last]==0.0f) last--;
+	row_first[i]=first;
+	row_last[i]=last;
+    }
+
     //j is counting columns, i is counting lines
 
     //walk through columns
     for(j=0;j<columns;j++)
     {
 	IVP_DOUBLE diagonal_elem,negativ_inv_diagonal;
-#if 0
-	//not always pivot search
-	diagonal_elem=matrix_values[j*aligned_row_len+j];
-	if(IVP_Inline_Math::fabsd(diagonal_elem)<MATRIX_EPS) {
-	    find_pivot_in_column(j);
-	    diagonal_elem=matrix_values[j*aligned_row_len+j];
-	    if(IVP_Inline_Math::fabsd(diagonal_elem)<MATRIX_EPS) {
-		goto column_done;
-	    }
-	}
-#endif
 	//always pivot search
-	find_pivot_in_column(j);
+	int pos=find_pivot_in_column(j);
+	if(pos>=0) {
+	    int h=row_first[j]; row_first[j]=row_first[pos]; row_first[pos]=h;
+	    h=row_last[j]; row_last[j]=row_last[pos]; row_last[pos]=h;
+	}
 	diagonal_elem=matrix_values[j*aligned_row_len+j];
 	if(IVP_Inline_Math::fabsd(diagonal_elem)<MATRIX_EPS) {
-	    goto column_done;
+	    continue;
 	}	
 	
 	negativ_inv_diagonal=-1.0f/diagonal_elem;
+	// the diagonal element is nonzero, so the part starts at column j as before
+	const int part_first = row_first[j] > j ? row_first[j] : j;
+	const int part_len = row_last[j] - part_first + 1;
+	IVP_DOUBLE *pivot_line=&matrix_values[j*aligned_row_len];
 	//walk through lines
 	for(i=j+1;i<columns;i++)
 	{
 	    IVP_DOUBLE col_down_elem=matrix_values[i*aligned_row_len+j];
 	    if(IVP_Inline_Math::fabsd(col_down_elem)>MATRIX_EPS)
 	    {
-		add_multiple_line(j,i,col_down_elem*negativ_inv_diagonal);
+		IVP_DOUBLE factor=col_down_elem*negativ_inv_diagonal;
+		// add_multiple_line(j,i,factor) over the part only
+		if(part_len>0) {
+		    IVP_VecFPU::fpu_add_multiple_row(&matrix_values[i*aligned_row_len+part_first],&pivot_line[part_first],factor,part_len,IVP_FALSE);
+		}
+		desired_vector[i]+=desired_vector[j] * factor;
+		if(row_first[i]>part_first) row_first[i]=part_first;
+		if(row_last[i]<row_last[j]) row_last[i]=row_last[j];
 	    }
 	}
-column_done: ;	
     }
 
     //now matrix has zeros in lower-left part
@@ -2226,8 +2246,8 @@ void IVP_Incr_L_U_Matrix::exchange_rows_l_u(int pivot_col,int exchange) {
 #endif    
 }
 
-// search from col_nr|colnr down to n_sub|colnr
-void IVP_Incr_L_U_Matrix::pivot_search_l_u(int col_nr) {
+// search from col_nr|colnr down to n_sub|colnr, returns the row swapped into col_nr
+int IVP_Incr_L_U_Matrix::pivot_search_l_u(int col_nr) {
     IVP_DOUBLE biggest = IVP_Inline_Math::fabsd( U_matrix[col_nr * aligned_row_len + col_nr] );
     int pivot_row = col_nr;
 
@@ -2242,6 +2262,7 @@ void IVP_Incr_L_U_Matrix::pivot_search_l_u(int col_nr) {
     if(pivot_row!=col_nr) {
 	exchange_rows_l_u(col_nr,pivot_row);
     }
+    return pivot_row;
 }
 
 // add row to a row more upwards
@@ -2305,32 +2326,74 @@ void IVP_Incr_L_U_Matrix::subtract_row_L(int from,int dest,IVP_DOUBLE factor) {
     base_b[from]=0.0f;
 }
 
+// L starts as the identity and fills in from the pivots, and the U rows of a
+// contact group's matrix are mostly zero at both ends, so each row addition
+// only covers where the pivot row can be nonzero: L_first .. L_last and
+// U_first .. U_last, widened as rows are added to each other.  Adding the
+// zero parts changes nothing, so the result is the same as adding whole rows
+// (what add_neg_row_to_row_l_u does), and for a large group most of the work
+// was in those parts.
 IVP_RETURN_TYPE IVP_Incr_L_U_Matrix::l_u_decomposition_with_pivoting() {
     if( n_sub == 0 ) {
 	return IVP_OK;
     }
-    
+
+    int *L_first=(int*)alloca(4*n_sub*sizeof(int));
+    int *L_last=L_first+n_sub;
+    int *U_first=L_last+n_sub;
+    int *U_last=U_first+n_sub;
+
     int i;
     for(i=n_sub-1;i>=0;i--) {
 	IVP_DOUBLE *base=&L_matrix[ i*aligned_row_len ];
 	IVP_VecFPU::fpu_set_row_to_zero(&base[0],n_sub,IVP_FALSE); //should be TRUE
 	base[i]=1.0f;
+	L_first[i]=L_last[i]=i;
+	const IVP_DOUBLE *row=&U_matrix[ i*aligned_row_len ];
+	int first=0,last=n_sub-1;
+	while(first<n_sub && row[first]==0.0f) first++;
+	while(last>=first && row[last]==0.0f) last--;
+	U_first[i]=first;
+	U_last[i]=last;
     }
-    
+
     int rows_to_do;
     for(rows_to_do=1;rows_to_do<n_sub;rows_to_do++) {
 	//debug_print_l_u();
 	int pivot_elem=rows_to_do-1;
-	pivot_search_l_u(pivot_elem);
+	int pivot_row=pivot_search_l_u(pivot_elem);
+	if(pivot_row!=pivot_elem) {
+	    int h;
+	    h=L_first[pivot_elem]; L_first[pivot_elem]=L_first[pivot_row]; L_first[pivot_row]=h;
+	    h=L_last[pivot_elem]; L_last[pivot_elem]=L_last[pivot_row]; L_last[pivot_row]=h;
+	    h=U_first[pivot_elem]; U_first[pivot_elem]=U_first[pivot_row]; U_first[pivot_row]=h;
+	    h=U_last[pivot_elem]; U_last[pivot_elem]=U_last[pivot_row]; U_last[pivot_row]=h;
+	}
 	//L_matrix[pivot_elem * n_max + pivot_elem] = 1.0f;
 	if(normize_row(pivot_elem)==IVP_FAULT) {
 	    return IVP_FAULT;
 	}
+
+	const int base_a = pivot_elem * aligned_row_len;
+	const int L_part_first = L_first[pivot_elem];
+	const int L_part_len = L_last[pivot_elem] - L_part_first + 1;
+	const int U_part_first = U_first[pivot_elem] > pivot_elem+1 ? U_first[pivot_elem] : pivot_elem+1;
+	const int U_part_len = U_last[pivot_elem] - U_part_first + 1;
 	
 	for(int rows_become_zero=n_sub-1;rows_become_zero>=rows_to_do;rows_become_zero--) {
-	    IVP_DOUBLE factor = U_matrix[ rows_become_zero * aligned_row_len + pivot_elem ];
+	    const int base_b = rows_become_zero * aligned_row_len;
+	    IVP_DOUBLE factor = U_matrix[ base_b + pivot_elem ];
 	    if( factor != 0.0f ) { //original matrix may be filled with many zeros
-		add_neg_row_to_row_l_u(pivot_elem,rows_become_zero,factor);
+		// add_neg_row_to_row_l_u(pivot_elem,rows_become_zero,factor) over the parts only
+		if(U_part_len>0) {
+		    IVP_VecFPU::fpu_add_multiple_row(&U_matrix[ base_b + U_part_first ], &U_matrix[ base_a + U_part_first ], -factor, U_part_len, IVP_FALSE);
+		}
+		IVP_VecFPU::fpu_add_multiple_row(&L_matrix[ base_b + L_part_first ], &L_matrix[ base_a + L_part_first ], -factor, L_part_len, IVP_FALSE);
+		U_matrix[base_b + pivot_elem] = 0.0f;
+		if(L_first[rows_become_zero]>L_part_first) L_first[rows_become_zero]=L_part_first;
+		if(L_last[rows_become_zero]<L_last[pivot_elem]) L_last[rows_become_zero]=L_last[pivot_elem];
+		if(U_first[rows_become_zero]>U_part_first) U_first[rows_become_zero]=U_part_first;
+		if(U_last[rows_become_zero]<U_last[pivot_elem]) U_last[rows_become_zero]=U_last[pivot_elem];
 	    }
 	}
     }
