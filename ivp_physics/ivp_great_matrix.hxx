@@ -29,11 +29,16 @@
 	#endif
     #else
     #ifdef PLATFORM_64BITS
-    #	define IVP_VECFPU_SIZE 4 // taken from vphysics retail
-    //#	define IVP_VECFPU_LD 0 //unused
-    #	define IVP_VECFPU_MASK 0xfffffffc // taken from vphysics retail
-    #	define IVP_VECFPU_MEM_MASK 0xfffffffffffffff0 // taken from vphysics retail
-    #	define IVP_VECFPU_MEMSHIFT 2 // taken from vphysics retail
+    // The same one-number blocks as the 32 bit build, with a mask as wide as a
+    // pointer.  (The values once taken from a retail binary, blocks of four with
+    // a 16 byte mask and a shift of 2, fit four byte floats, not doubles: the row
+    // operations then started early, ran past the end of a row into the next one
+    // and gave wrong solutions.)
+    #	define IVP_VECFPU_SIZE 1
+    #	define IVP_VECFPU_LD 0
+    #	define IVP_VECFPU_MASK 0xffffffff
+    #	define IVP_VECFPU_MEM_MASK 0xfffffffffffffff8 //8Byte per Block
+    #	define IVP_VECFPU_MEMSHIFT 3 //8 Bytes per Floating Point Number
     #else
     #	define IVP_VECFPU_SIZE 1
     #	define IVP_VECFPU_LD 0
