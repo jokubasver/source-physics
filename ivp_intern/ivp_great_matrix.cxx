@@ -19,6 +19,21 @@
 #define COMPLEX_EPS 10E-6f
 #define IVP_NUMERIC_TEST_EVERY_N 7
 
+// How the friction solver went, for vphysics' phys_solver_report.
+int g_nIVPSolverRuns;			// init_and_solve_lc calls
+int g_nIVPSolverVariables;		// their variables (contact points), summed
+int g_nIVPSolverMaxVariables;
+int g_nIVPSolverSteps;			// steps that changed the active variables
+int g_nIVPSolverGiveUps;		// runs that failed, most at IVP_UNILATERAL_SOLVER_MAX_STEP
+int g_nIVPSolverFullSetups;		// sub solver rebuilt from scratch: numeric trouble, or steps going nowhere
+// (-ffast-math -fno-finite-math-only, as the release build has it, leaves
+// __FAST_MATH__ undefined; __NO_MATH_ERRNO__ goes with any -ffast-math.)
+#if defined( __FAST_MATH__ ) || defined( __NO_MATH_ERRNO__ )
+const char *g_pszIVPFloatMode = "fast-math";
+#else
+const char *g_pszIVPFloatMode = "strict floating point";
+#endif
+
 
 inline void IVP_VecFPU::fpu_add_multiple_row(IVP_DOUBLE *target_adress,IVP_DOUBLE *source_adress,IVP_DOUBLE factor,int size,IVP_BOOL adress_aligned) {
     if(adress_aligned==IVP_FALSE) {
@@ -961,6 +976,13 @@ IVP_RETURN_TYPE IVP_Linear_Constraint_Solver::init_and_solve_lc(IVP_DOUBLE *A_in
     startup_setup( actives_at_begin );
     IVP_RETURN_TYPE ret_val = solve_lc();
 
+    g_nIVPSolverRuns++;
+    g_nIVPSolverVariables += var_num;
+    if ( var_num > g_nIVPSolverMaxVariables )
+	g_nIVPSolverMaxVariables = var_num;
+    if ( ret_val != IVP_OK )
+	g_nIVPSolverGiveUps++;
+
     IVP_IF((debug_no_lu_count>0) && (debug_lcs)) {
 	printf("sum_lu_failed %d\n",debug_no_lu_count);
     }
@@ -1090,6 +1112,7 @@ void IVP_Linear_Constraint_Solver::move_not_necessary_actives_to_inactives() {
 
 void IVP_Linear_Constraint_Solver::increase_step_count(int *step_count) {
     (*step_count)++;
+    g_nIVPSolverSteps++;
 }
 
 // actives_inactives_ignored : array to transform index from small variable space (that is growing) to full variable space
@@ -1827,6 +1850,7 @@ fast_setup_failed:
 }
 
 IVP_RETURN_TYPE IVP_Linear_Constraint_Solver::full_setup() {
+    g_nIVPSolverFullSetups++;
     IVP_IF(0) {
 	printf("doing_fulll_setup\n");
     }
