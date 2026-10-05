@@ -4,6 +4,7 @@
 // IVP_EXPORT_PRIVATE
 
 #include <ivp_physics.hxx>
+#include <ivu_prof.hxx>
 
 #include <ivu_memory.hxx>
 #include <ivp_great_matrix.hxx>
@@ -1213,6 +1214,7 @@ void IVP_Friction_System::static_fr_oversized_matrix_panic() {
 // returns 1 if friction_system is no longer used
 void IVP_Friction_System::do_friction_system(const IVP_Event_Sim *es_in)
 {    
+    IVP_PROF_ZONE( "IVP friction system" );
     IVP_U_Memory *my_mem = l_environment->short_term_mem;
     my_mem->start_memory_transaction();
     

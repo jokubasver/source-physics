@@ -6,6 +6,7 @@
 #endif
 
 #include <ivp_physics.hxx>
+#include <ivu_prof.hxx>
 
 #if defined(WIN32) || defined(PSXII)
 //#	include <sys\types.h>
@@ -906,6 +907,7 @@ void IVP_Environment::add_draw_vector(const IVP_U_Point *start_p, const IVP_U_Fl
 #endif
 
 void IVP_Environment::simulate_psi(IVP_Time /*psi_time*/){
+    IVP_PROF_ZONE( "IVP PSI" );
 
     IVP_IF(1 || this->debug_information->display_statistic)
     {
@@ -936,7 +938,10 @@ void IVP_Environment::simulate_psi(IVP_Time /*psi_time*/){
     }
 
     l_active_value_manager->refresh_psi_active_values(this);	// lots of side effects, bombs ....
-    fire_event_PSI();		// inform psi listeners //???
+    {
+	IVP_PROF_ZONE( "IVP PSI listeners" );
+	fire_event_PSI();		// inform psi listeners //???
+    }
 
 	get_mindist_manager()->recalc_all_exact_wheel_mindist();    
 
@@ -944,14 +949,20 @@ void IVP_Environment::simulate_psi(IVP_Time /*psi_time*/){
     get_performancecounter()->pcount(IVP_PE_PSI_CONTROLLERS);
 #endif
     IVP_Vector_of_Cores_128 touched_cores;
-    get_sim_units_manager()->simulate_sim_units_psi(this, &touched_cores);
+    {
+	IVP_PROF_ZONE( "IVP sim units (controllers, friction)" );
+	get_sim_units_manager()->simulate_sim_units_psi(this, &touched_cores);
+    }
 
 
 #ifdef IVP_ENABLE_PERFORMANCE_COUNTER
     get_performancecounter()->pcount(IVP_PE_PSI_INTEGRATORS);
 #endif    
     IVP_Vector_of_Hulls_128 active_hulls;
-    IVP_Calc_Next_PSI_Solver::commit_all_calc_next_PSI_matrix(this, &touched_cores, &active_hulls);
+    {
+	IVP_PROF_ZONE( "IVP integrate cores" );
+	IVP_Calc_Next_PSI_Solver::commit_all_calc_next_PSI_matrix(this, &touched_cores, &active_hulls);
+    }
 
 
 
@@ -959,20 +970,29 @@ void IVP_Environment::simulate_psi(IVP_Time /*psi_time*/){
     get_performancecounter()->pcount(IVP_PE_PSI_HULL);
 #endif
     state = IVP_ES_PSI_HULL;
-    IVP_Calc_Next_PSI_Solver::commit_all_hull_managers( this, &active_hulls);
+    {
+	IVP_PROF_ZONE( "IVP hull managers (broad phase)" );
+	IVP_Calc_Next_PSI_Solver::commit_all_hull_managers( this, &active_hulls);
+    }
 
 #ifdef IVP_ENABLE_PERFORMANCE_COUNTER
     get_performancecounter()->pcount(IVP_PE_PSI_SHORT_MINDISTS);
 #endif
     state = IVP_ES_PSI_SHORT;
-    get_mindist_manager()->recalc_all_exact_mindists();
+    {
+	IVP_PROF_ZONE( "IVP exact mindists" );
+	get_mindist_manager()->recalc_all_exact_mindists();
+    }
 
 
 #ifdef IVP_ENABLE_PERFORMANCE_COUNTER
     get_performancecounter()->pcount(IVP_PE_PSI_CRITICAL_MINDISTS);
 #endif
     state = IVP_ES_PSI_CRITIC;
-    get_mindist_manager()->recalc_all_exact_mindists_events();
+    {
+	IVP_PROF_ZONE( "IVP mindist events" );
+	get_mindist_manager()->recalc_all_exact_mindists_events();
+    }
 
 
 #ifdef IVP_ENABLE_PERFORMANCE_COUNTER

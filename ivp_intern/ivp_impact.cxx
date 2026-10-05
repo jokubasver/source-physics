@@ -6,6 +6,7 @@
 #endif
 
 #include <ivp_physics.hxx>
+#include <ivu_prof.hxx>
 #include <ivu_memory.hxx>
 
 #include <ivp_compact_ledge.hxx>
@@ -1219,6 +1220,7 @@ extern bool g_fDeferDeleteMindist;
 // actions perform the impact of two real (!) objects with all !!! side effects
 // #+# simplify, move synchronize and revive to do_impact_of_two_objects
 void IVP_Mindist::do_impact(){
+    IVP_PROF_ZONE( "IVP impact" );
 	g_pCurrentMindist = this;
     IVP_Environment *env;
     env=get_environment();
