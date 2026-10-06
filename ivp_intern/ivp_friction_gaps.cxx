@@ -893,8 +893,11 @@ void IVP_Friction_Solver::calc_distance_matrix_column(int current_contact_point_
 	}	
 	int which_obj = 1; //a distance is between two objects, which one is mine ? - 0 first, 1 second
 	IVP_DOUBLE factor;
-	
-	IVP_Impact_Solver_Long_Term *info = contact_info_vector.element_at(line_num);
+
+	// The distance's own info: setup_coords_mindists put it at line_num in
+	// contact_info_vector, so this is that element, one dependent load sooner.
+	IVP_Impact_Solver_Long_Term *info = distance->tmp_contact_info;
+	IVP_ASSERT( info == contact_info_vector.element_at(line_num) );
 
 	if(info->contact_core[0]==core){
 	    which_obj=0;

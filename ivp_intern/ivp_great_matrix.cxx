@@ -884,11 +884,34 @@ void IVP_Linear_Constraint_Solver::mult_active_x_for_accel() {
     }
 }
 
+// x is 0 for every inactive variable, and a term with x 0 leaves the sum as it
+// is (a multiply-add of 0), so when most of x is 0 each row's sum runs over the
+// nonzero x only, in the descending order of the full dot product: the same
+// sums, a fraction of the work for a large contact group.
 void IVP_Linear_Constraint_Solver::mult_x_with_full_A_minus_b() {
-    for(int i=0;i<n_variables;i++) {
+    int *nonzero=(int*)alloca(n_variables*sizeof(int));
+    int n_nonzero=0;
+    for(int j=n_variables-1;j>=0;j--) {
+	if(full_x[j]!=0.0f) {
+	    nonzero[n_nonzero++]=j;
+	}
+    }
+    if(n_nonzero*4 > n_variables*3) {
+	for(int i=0;i<n_variables;i++) {
 	    IVP_DOUBLE *base_a=&full_A[i*aligned_size];
 	    IVP_DOUBLE sum=IVP_VecFPU::fpu_large_dot_product(base_a,full_x,n_variables,IVP_TRUE);
 	    temp[i] = sum-full_b[i];
+	}
+	return;
+    }
+    for(int i=0;i<n_variables;i++) {
+	const IVP_DOUBLE *base_a=&full_A[i*aligned_size];
+	IVP_DOUBLE sum=0.0f;
+	for(int k=0;k<n_nonzero;k++) {
+	    const int j=nonzero[k];
+	    sum += base_a[j] * full_x[j];
+	}
+	temp[i] = sum-full_b[i];
     }
 }
 
