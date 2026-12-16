@@ -179,6 +179,7 @@ IVP_MRC_TYPE IVP_Mindist::recalc_invalid_mindist()
 
     IVP_Mindist_Minimize_Solver mms(this);
     mms.P_Finish_Counter = 0;   // create hash instantly
+    int pierce_counter = 0;
     
     while(1){
 	IVP_MRC_TYPE res = mms.recalc_mindist_sub();
@@ -192,6 +193,12 @@ IVP_MRC_TYPE IVP_Mindist::recalc_invalid_mindist()
 	case IVP_MRC_BACKSIDE:{
 	    // find best triangle on opposite of convex object
 	    mms.pierce_mindist();
+	    // A new mindist starts on an arbitrary face, so being on its backside does not mean
+	    // the objects overlap: try again from the right face, like recalc_mindist (and retail).
+	    // Without it a trigger created far away from an object reports it as inside for a moment.
+	    if (++pierce_counter < IVP_MAX_PIERCINGS){
+	      continue;
+	    }
 	    // case ENDLESS must follow!
 	}
 	case IVP_MRC_ENDLESS_LOOP:{
